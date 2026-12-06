@@ -136,9 +136,14 @@
       const map = {};
       try {
         let id = null;
-        // The page's SSR payload embeds "theaterId":NNNN — fastest, no extra API hop
-        const m = (document.documentElement.innerHTML.match(/"theaterId"\s*:\s*(\d+)/) || [])[1];
-        if (m) id = m;
+        // The page's SSR payload embeds the theater id — plain JSON AND escaped
+        // RSC script strings (\"theaterId\":1118) both occur on cinemark.com
+        const plain = document.documentElement.innerHTML.match(/"theaterId"\s*:\s*(\d+)/);
+        if (plain) id = plain[1];
+        if (!id) {
+          const esc = document.documentElement.innerHTML.match(/\\"theaterId\\"\s*:\s*(\d+)/);
+          if (esc) id = esc[1];
+        }
         if (!id) {
           // fallback: resolve slug via the (paginated) theaters list
           const pm = location.pathname.match(/^\/theatres\/([^/]+)\/([^/?#]+)/);
