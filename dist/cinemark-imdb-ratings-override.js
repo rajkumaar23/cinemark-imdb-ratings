@@ -26,11 +26,17 @@
   ]);
 
   // UI labels that appear as anchors inside a card but are not the movie title
+  // (compared with apostrophes stripped + lowercased)
   const GENERIC_LINK_TEXT = new Set([
     "movie details", "all showtimes", "showtimes", "buy tickets", "get tickets",
     "tickets", "trailer", "watch trailer", "more info", "more", "details",
     "info", "add to watchlist", "watchlist",
+    "view tomorrows showtimes", "view today", "see all showtimes",
+    "full schedule", "see more", "view all", "learn more",
   ]);
+  function isGenericLink(t) {
+    return GENERIC_LINK_TEXT.has(t.toLowerCase().replace(/['’]/g, "").trim());
+  }
 
   // Strip distribution noise Cinemark adds to titles
   function cleanTitle(raw) {
@@ -173,7 +179,11 @@
 
   function freshCacheEntry(title) {
     const hit = readCache()[title];
-    if (hit && Date.now() - hit.ts < (hit.data ? CACHE_TTL_MS : NULL_TTL_MS)) return hit;
+    if (!hit) return null;
+    // titles found but unrated are SOFT misses: retry on the short clock so
+    // ratings that appear on OMDb later show up within hours, not 7 days
+    const ttl = (hit.data && hit.data.rating) ? CACHE_TTL_MS : NULL_TTL_MS;
+    if (Date.now() - hit.ts < ttl) return hit;
     return null;
   }
 
@@ -293,10 +303,11 @@
 
   function titleFor(entry) {
     // prefer the anchor with visible text (title link), else poster alt
-    const candidates = [...entry.card.querySelectorAll('a[href*="/movies/"]')]
-      .map(a => a.textContent.trim())
-      .filter(t => t.length > 1 && !GENERIC_LINK_TEXT.has(t.toLowerCase()));
-    if (candidates.length) return cleanTitle(candidates.sort((x, y) => y.length - x.length)[0]);
+    const texts = [...entry.card.querySelectorAll('a[href*="/movies/"]')]
+      .map(a => a.textContent.trim()).filter(t => t.length > 1);
+    const real = texts.filter(t => !isGenericLink(t));
+    if (texts.length && !real.length) return null;   // all-labels card: navigation, not a movie
+    if (real.length) return cleanTitle(real.sort((x, y) => y.length - x.length)[0]);
     const img = entry.card.querySelector("img[alt]");
     if (img && img.alt) return cleanTitle(img.alt.replace(/\s*posters?$/i, ""));
     return entry.slug.replace(/[-_]+/g, " ");
@@ -306,7 +317,7 @@
     // Sit right next to the title text — inline sibling of the title link.
     // Never position:absolute over the poster (gets hidden).
     const titleLink = [...entry.card.querySelectorAll('a[href*="/movies/"]')]
-      .filter(a => { const t = a.textContent.trim(); return t.length > 1 && !GENERIC_LINK_TEXT.has(t.toLowerCase()); })
+      .filter(a => { const t = a.textContent.trim(); return t.length > 1 && !isGenericLink(t); })
       .sort((a, b) => a.textContent.trim().length - b.textContent.trim().length)[0];
     if (titleLink) {
       badge.style.marginLeft = "8px";   // separation only when riding inline beside the title
