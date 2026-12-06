@@ -25,17 +25,23 @@
     "cine-de-leche", "movies", "watch-list",
   ]);
 
-  // UI labels that appear as anchors inside a card but are not the movie title
-  // (compared with apostrophes stripped + lowercased)
+  // UI labels that appear as anchors inside a card but are not the movie title.
+  // Stored normalized: only [a-z0-9], lowercase — so nbsp/fancy quotes/spacing can't dodge.
   const GENERIC_LINK_TEXT = new Set([
     "movie details", "all showtimes", "showtimes", "buy tickets", "get tickets",
     "tickets", "trailer", "watch trailer", "more info", "more", "details",
     "info", "add to watchlist", "watchlist",
-    "view tomorrows showtimes", "view today", "see all showtimes",
-    "full schedule", "see more", "view all", "learn more",
+    "view tomorrows showtimes", "view tomorrow", "view todays showtimes",
+    "see all showtimes", "full schedule", "see more", "view all", "learn more",
+    "no more showtimes available for today explore tomorrows showtimes",
   ]);
+  [...GENERIC_LINK_TEXT].forEach(s => {
+    GENERIC_LINK_TEXT.delete(s);
+    GENERIC_LINK_TEXT.add(s.toLowerCase().replace(/[^a-z0-9]/g, ""));
+  });
   function isGenericLink(t) {
-    return GENERIC_LINK_TEXT.has(t.toLowerCase().replace(/['’]/g, "").trim());
+    const n = (t || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    return n.length > 0 && GENERIC_LINK_TEXT.has(n);
   }
 
   // Strip distribution noise Cinemark adds to titles
@@ -282,6 +288,8 @@
   }
 
   // ---- discovery ---------------------------------------------------------
+  const CARD_SELECTOR = "li, article, section, tr, [class*=movie], [class*=showtime], [class*=card], [class*=row]";
+
   function movieAnchors() {
     const seen = new Set();
     const out = [];
@@ -291,7 +299,7 @@
       catch { continue; }
       if (!slug || NON_MOVIE_SLUGS.has(slug)) continue;
       // group anchors per card container
-      const card = a.closest("li, article, section, tr, [class*=movie], [class*=showtime], [class*=card], [class*=row]") || a.parentElement;
+      const card = a.closest(CARD_SELECTOR) || a.parentElement;
       if (!card) continue;
       const k = slug + "|" + (card.dataset.cmImdbKey ||= Math.random().toString(36).slice(2));
       if (seen.has(k)) continue;
@@ -306,10 +314,10 @@
     const texts = [...entry.card.querySelectorAll('a[href*="/movies/"]')]
       .map(a => a.textContent.trim()).filter(t => t.length > 1);
     const real = texts.filter(t => !isGenericLink(t));
-    if (texts.length && !real.length) return null;   // all-labels card: navigation, not a movie
     if (real.length) return cleanTitle(real.sort((x, y) => y.length - x.length)[0]);
     const img = entry.card.querySelector("img[alt]");
-    if (img && img.alt) return cleanTitle(img.alt.replace(/\s*posters?$/i, ""));
+    if (img && img.alt && !isGenericLink(img.alt)) return cleanTitle(img.alt.replace(/\s*posters?$/i, ""));
+    if (texts.length && !real.length) return null;   // all-labels card: navigation, not a movie
     return entry.slug.replace(/[-_]+/g, " ");
   }
 
@@ -330,8 +338,26 @@
 
   const pending = new Set(); // titles currently being looked up / done
 
+  // Self-healing: one badge per card; purge a badge that was built from a
+  // UI-label (only when the card contains nothing but label links — a poster+
+  // label card is a real movie whose badge legitimately flows at the bottom)
+  function sweepBadges() {
+    const seen = new Set();
+    for (const b of document.querySelectorAll(".cm-imdb-badge")) {
+      const card = b.closest(CARD_SELECTOR) || b.parentElement;
+      const prev = b.previousElementSibling;
+      if (prev && prev.tagName === "A" && isGenericLink(prev.textContent)) {
+        const links = [...card.querySelectorAll("a")];
+        if (!links.length || links.every(a => isGenericLink(a.textContent))) { b.remove(); continue; }
+      }
+      if (seen.has(card)) b.remove();
+      else seen.add(card);
+    }
+  }
+
   async function scan() {
     injectStyle();
+    sweepBadges();
     const years = await getYearMap();
     for (const entry of movieAnchors()) {
       if (entry.card.querySelector(".cm-imdb-badge")) continue;
