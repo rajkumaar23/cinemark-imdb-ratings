@@ -1,0 +1,58 @@
+# Cinemark IMDb Ratings
+
+Shows the **IMDb rating beside every movie** on Cinemark theatre pages
+(`cinemark.com/theatres/...`) — no userscript manager required.
+
+![badge style](https://img.shields.io/badge/IMDb-%E2%98%85%207.8-f5c518) &nbsp;Injects a small black/gold pill like this next to each title.
+
+## How it works
+
+- Discovers movie cards via their `/movies/<slug>` links (poster-only cards included, nav links skipped).
+- Reads each movie's **real release year from Cinemark's own `/papi/theaters/{id}/showtimes` API** so same-name remakes don't mismatch (e.g. *Paper Tiger* 2026 vs the 1975 Bronson film).
+- Looks up ratings via the [OMDb API](https://www.omdbapi.com/) (IMDb's official data source, CORS-enabled). Exact-title first, then a year-windowed search fallback.
+- Results cached in `localStorage` for 7 days (misses retry after 6 h) — the free 1,000 req/day quota lasts for weeks.
+- Badge sits inline after the title text; never overlays the poster. Click → opens the IMDb page.
+
+## Setup (one time)
+
+1. Get a free OMDb key (~30 s, needs email confirmation): <https://www.omdbapi.com/apikey.aspx>
+2. Either paste it into `OMDB_KEY` at the top of the script, or leave `""` — it prompts once and remembers it in `localStorage`.
+
+## Install — pick one
+
+### A. Bookmarklet (nothing to install)
+Copy the contents of [`dist/bookmarklet.txt`](dist/bookmarklet.txt) into an existing bookmark's URL field
+(create any bookmark → Edit Bookmarks → select all in the URL field → paste).
+Click it once per page load; date-switches re-scan automatically.
+
+> Don't type `javascript:` into the Smart Search field — Safari strips it. Paste via the bookmark editor,
+> or run it directly in Web Inspector's console (`⌥⌘I`).
+
+### B. Safari Local Response Override (automatic, survives Cinemark deploys)
+1. Cinemark page → Web Inspector → **Sources → Overrides** → Select Folder → enable Local Overrides.
+2. **Network** tab → right-click `https://www.cinemark.com/cdn-cgi/scripts/<token>/cloudflare-static/rocket-loader.min.js` → **Override Content**.
+3. Open the saved override file and **paste `dist/cinemark-imdb-ratings-override.js` at the END** — keep the original content on top.
+
+Rocket Loader's URL is Cloudflare-side, so it survives every Cinemark deploy. Avoid `/_next/static/chunks/*.js` targets — their hash names rotate on each deploy and the override silently dies.
+
+### C. Userscript manager (Tampermonkey / Userscripts / Stay)
+Install [`cinemark-imdb-ratings.user.js`](cinemark-imdb-ratings.user.js) directly.
+
+## Reset / debugging
+
+| Task | Console command |
+|---|---|
+| Clear rating cache (after wrong matches or key change) | `localStorage.removeItem('cm_imdb_cache_v1')` |
+| Forget the saved API key (re-prompts) | `localStorage.removeItem('cm_imdb_key_v1')` |
+
+A gray **not yet rated** badge means the title is on IMDb but has too few votes yet (common for new releases); **IMDb —** means no OMDb match (regional titles often lag in OMDb's database).
+
+## Build
+
+```bash
+node build.mjs   # regenerates dist/ from cinemark-imdb-ratings.user.js
+```
+
+## License
+
+MIT
