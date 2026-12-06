@@ -79,7 +79,8 @@
           onerror: reject, ontimeout: () => reject(new Error("timeout")),
         });
       } else {
-        fetch(url, { credentials: "omit" })
+        // same-origin: Cloudflare clearance cookie must ride along on /papi calls
+        fetch(url, { credentials: "same-origin" })
           .then(r => r.json())
           .then(resolve)
           .catch(reject);
@@ -99,15 +100,22 @@
     if (!expected || !y) return true;          // no info to veto with
     return Math.abs(y - expected) <= 2;
   }
+  function tokenScore(a, b) {
+    const A = new Set(a.split(" ").filter(Boolean));
+    const B = new Set(b.split(" ").filter(Boolean));
+    if (!A.size || !B.size) return 0;
+    let inter = 0;
+    for (const x of A) if (B.has(x)) inter++;
+    return inter / Math.min(A.size, B.size);
+  }
   function pickFromSearch(results, title, expected) {
     const want = normTitle(title);
     let best = null, bestScore = 0;
     for (const r of results) {
       if (!yearOk(r.Year, expected)) continue;
       const have = normTitle(r.Title || "");
-      let s = 0;
-      if (have && have === want) s = 3;
-      else if (have && want && (have.includes(want) || want.includes(have))) s = 2;
+      const t = tokenScore(want, have);
+      const s = t >= 0.9 ? 3 : t >= 0.6 ? 2 : 0;
       if (s > bestScore) { bestScore = s; best = r; }
     }
     return bestScore >= 2 ? best : null;
@@ -125,21 +133,29 @@
     yearMapP = (async () => {
       const map = {};
       try {
-        const m = location.pathname.match(/^\/theatres\/([^/]+)\/([^/?#]+)/);
-        if (m) {
-          const alias = m[1] + "/" + m[2];
-          const th = await httpGetJson(location.origin + "/papi/theaters");
-          const t = (th.data || []).find(x => (x.umbracoUrlAlias || "").split(",").includes(alias));
-          if (t) {
-            const st = await httpGetJson(
-              location.origin + `/papi/theaters/${t.theaterId}/showtimes?showDate=${currentShowDate()}`);
-            for (const row of (st || [])) {
-              const y = parseInt((row.movieReleaseDate || "").slice(0, 4), 10) || null;
-              if (row.movieSlug && y) map[row.movieSlug] = y;
-            }
+        let id = null;
+        // The page's SSR payload embeds "theaterId":NNNN — fastest, no extra API hop
+        const m = (document.documentElement.innerHTML.match(/"theaterId"\s*:\s*(\d+)/) || [])[1];
+        if (m) id = m;
+        if (!id) {
+          // fallback: resolve slug via the (paginated) theaters list
+          const pm = location.pathname.match(/^\/theatres\/([^/]+)\/([^/?#]+)/);
+          if (pm) {
+            const alias = pm[1] + "/" + pm[2];
+            const th = await httpGetJson(location.origin + "/papi/theaters?pageSize=1000");
+            const t = (th.data || []).find(x => (x.umbracoUrlAlias || "").split(",").some(a => a === alias || a.endsWith("/" + pm[2])));
+            if (t) id = String(t.theaterId);
           }
         }
-      } catch { /* stay year-blind; lookups still work */ }
+        if (id) {
+          const st = await httpGetJson(
+            location.origin + `/papi/theaters/${id}/showtimes?showDate=${currentShowDate()}`);
+          for (const row of (st || [])) {
+            const y = parseInt((row.movieReleaseDate || "").slice(0, 4), 10) || null;
+            if (row.movieSlug && y) map[row.movieSlug] = y;
+          }
+        }
+      } catch (e) { console.warn("[Cinemark IMDb] year map unavailable — falling back to year-blind matching", e); }
       yearMap = map;
       return map;
     })();
@@ -165,10 +181,15 @@
     return { data: null };
   }
 
+  function freshCacheEntry(title) {
+    const hit = readCache()[title];
+    if (hit && Date.now() - hit.ts < (hit.data ? CACHE_TTL_MS : NULL_TTL_MS)) return hit;
+    return null;
+  }
+
   async function getRating(title, expectedYear) {
-    const cache = readCache();
-    const hit = cache[title];
-    if (hit && Date.now() - hit.ts < (hit.data ? CACHE_TTL_MS : NULL_TTL_MS)) return hit.data;
+    const hit = freshCacheEntry(title);
+    if (hit) return hit.data;
 
     let key = getKey();
     if (!key) {
@@ -246,7 +267,7 @@
         a.innerHTML =
           `<span class="cm-imdb-logo">IMDb</span>` +
           `<span class="cm-imdb-star">★</span><span>${info.rating}</span>` +
-          (info.votes ? `<span class="cm-imdb-votes">${info.votes}</span>` : "");
+          (info.votes ? `<span class="cm-imdb-votes">(${info.votes})</span>` : "");
         a.title = `IMDb: ${info.rating}/10 from ${info.votes || "?"} votes`;
       } else {
         a.innerHTML = `<span class="cm-imdb-logo">IMDb</span><span>not yet rated</span>`;
@@ -315,7 +336,12 @@
       if (entry.card.querySelector(".cm-imdb-badge")) continue;
       const title = titleFor(entry);
       if (!title) continue;
-      if (pending.has(title)) continue;
+      if (pending.has(title)) {
+        // twin card (e.g. Hindi + Telugu prints of one film): reuse cached result
+        const hit = freshCacheEntry(title);
+        if (hit) placeBadge(entry, makeBadge(hit.data));
+        continue;
+      }
       pending.add(title);
       getRating(title, years[entry.slug]).then(info => {
         if (!entry.card.isConnected) { pending.delete(title); return; } // SPA re-rendered; retry on next scan
