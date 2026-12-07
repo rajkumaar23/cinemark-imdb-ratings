@@ -32,7 +32,7 @@
   const API_BASE = "";            // e.g. "https://ratings.example.com" (self-hosted imdb-ratings-api); "" = OMDb only
   const OMDB_KEY = "";            // <-- paste your key here, or leave "" to be prompted
   const LS_KEY = "cm_imdb_key_v1";
-  const LS_CACHE = "cm_imdb_cache_v1";
+  const LS_CACHE = "cm_imdb_cache_v2";
   const CACHE_TTL_MS = 7 * 24 * 3600 * 1000;   // hits: trust for 7 days
   const NULL_TTL_MS = 6 * 3600 * 1000;          // misses: retry after 6 hours
 
@@ -191,30 +191,42 @@
   // IMDb", or { error } on transport failure (so callers can fall back).
   async function apiLookup(title, expectedYear) {
     const enc = encodeURIComponent;
-    let d;
-    try {
-      d = await httpGetJson(`${API_BASE.replace(/\/$/, "")}/v1/search?q=${enc(title)}&y=${enc(expectedYear || "")}`);
-    } catch (e) {
-      return { error: e };
+    // Cinema listings decorate titles ("Disney's Hexed", duplicated words
+    // from quoted promo text). Try the raw cleaned title first, then the
+    // aggressively normalized form (brand prefixes like "Disney's" gone).
+    const queries = [title, normTitle(title)].filter((q, i, a) => q && a.indexOf(q) === i);
+    for (const q of queries) {
+      let d = null, lastErr = null;
+      for (let attempt = 0; attempt < 2 && !d; attempt++) {
+        if (attempt) await new Promise(r => setTimeout(r, 1200)); // brief pause after 429/timeout
+        try {
+          d = await httpGetJson(`${API_BASE.replace(/\/$/, "")}/v1/search?q=${enc(q)}&y=${enc(expectedYear || "")}`);
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      if (!d) return { error: lastErr };
+      const results = (d && d.results) || [];
+      const want = normTitle(q);
+      let best = null, bestScore = 0;
+      for (const r of results) {
+        if (!yearOk(r.year, expectedYear)) continue;
+        const t = tokenScore(want, normTitle(r.title || ""));
+        const s = t >= 0.9 ? 3 : t >= 0.6 ? 2 : 0;
+        if (s > bestScore) { bestScore = s; best = r; }
+      }
+      if (best) {
+        return {
+          data: {
+            id: best.imdbId,
+            rating: best.rating > 0 ? best.rating.toFixed(1) : null,
+            votes: best.votes > 0 ? Number(best.votes).toLocaleString("en-US") : null,
+            year: String(best.year || ""),
+          },
+        };
+      }
     }
-    const results = (d && d.results) || [];
-    const want = normTitle(title);
-    let best = null, bestScore = 0;
-    for (const r of results) {
-      if (!yearOk(r.year, expectedYear)) continue;
-      const t = tokenScore(want, normTitle(r.title || ""));
-      const s = t >= 0.9 ? 3 : t >= 0.6 ? 2 : 0;
-      if (s > bestScore) { bestScore = s; best = r; }
-    }
-    if (!best) return { data: null };
-    return {
-      data: {
-        id: best.imdbId,
-        rating: best.rating > 0 ? best.rating.toFixed(1) : null,
-        votes: best.votes > 0 ? Number(best.votes).toLocaleString("en-US") : null,
-        year: String(best.year || ""),
-      },
-    };
+    return { data: null };
   }
 
   async function omdbLookup(title, key, expectedYear) {
@@ -250,6 +262,8 @@
     const hit = freshCacheEntry(title);
     if (hit) return hit.data;
 
+    let cacheable = true; // a 429'd lookup must NOT poison the cache via OMDb's stale N/A
+
     // 1) self-hosted imdb-ratings-api: freshest IMDb data, no key, no quota
     if (API_BASE) {
       const r = await apiLookup(title, expectedYear);
@@ -259,7 +273,8 @@
         writeCache(c1);
         return r.data;
       }
-      console.warn("[Cinemark IMDb] self-hosted API unreachable — falling back to OMDb", r && r.error);
+      cacheable = false; // API failed → OMDb result is provisional; retry next scan
+      console.warn("[Cinemark IMDb] self-hosted API unreachable — falling back to OMDb (not cached)", r && r.error);
     }
 
     // 2) OMDb fallback (stale for new releases, but better than nothing)
@@ -297,7 +312,7 @@
     }
     const c2 = readCache();
     c2[title] = { ts: Date.now(), data };
-    writeCache(c2);
+    if (cacheable) writeCache(c2);
     return data;
   }
 
