@@ -7,22 +7,29 @@
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
 // @connect      www.omdbapi.com
+// (if you set API_BASE below, also add: // @connect  <your-ratings-host>)
 // ==/UserScript==
 
 /*
- * SETUP (one time)
- * ---------------
- * 1. Grab a free API key (1,000 lookups/day) at https://www.omdbapi.com/apikey.aspx
- * 2. Paste it into OMDB_KEY below (or leave it empty — the script will ask
- *    you once in a popup and remember it in localStorage).
+ * SETUP
+ * -----
+ * RECOMMENDED (freshest ratings, no key): self-host
+ *   github.com/rajkumaar23/imdb-ratings-api and paste its URL into
+ *   API_BASE below. Ratings then come from IMDb's official daily datasets.
  *
- * Install this file in Tampermonkey / Userscripts / Stay on Safari.
- * Ratings are cached in localStorage for 7 days so the daily quota lasts.
+ * FALLBACK (OMDb): grab a free API key (1,000 lookups/day) at
+ *   https://www.omdbapi.com/apikey.aspx and paste it into OMDB_KEY, or
+ *   leave empty and the script prompts once and remembers it.
+ *
+ * Install this file in Tampermonkey / Userscripts / Stay on Safari, use
+ * dist/bookmarklet.txt as a bookmarklet, or dist/*-override.js as a Safari
+ * Local Response Override. Ratings cached in localStorage (7d/6h).
  */
 
 (function () {
   "use strict";
 
+  const API_BASE = "";            // e.g. "https://ratings.example.com" (self-hosted imdb-ratings-api); "" = OMDb only
   const OMDB_KEY = "";            // <-- paste your key here, or leave "" to be prompted
   const LS_KEY = "cm_imdb_key_v1";
   const LS_CACHE = "cm_imdb_cache_v1";
@@ -179,6 +186,37 @@
     return yearMapP;
   }
 
+  // Self-hosted imdb-ratings-api lookup (IMDb's official daily datasets).
+  // Returns { data } on a good match, { data: null } for "genuinely not in
+  // IMDb", or { error } on transport failure (so callers can fall back).
+  async function apiLookup(title, expectedYear) {
+    const enc = encodeURIComponent;
+    let d;
+    try {
+      d = await httpGetJson(`${API_BASE.replace(/\/$/, "")}/v1/search?q=${enc(title)}&y=${enc(expectedYear || "")}`);
+    } catch (e) {
+      return { error: e };
+    }
+    const results = (d && d.results) || [];
+    const want = normTitle(title);
+    let best = null, bestScore = 0;
+    for (const r of results) {
+      if (!yearOk(r.year, expectedYear)) continue;
+      const t = tokenScore(want, normTitle(r.title || ""));
+      const s = t >= 0.9 ? 3 : t >= 0.6 ? 2 : 0;
+      if (s > bestScore) { bestScore = s; best = r; }
+    }
+    if (!best) return { data: null };
+    return {
+      data: {
+        id: best.imdbId,
+        rating: best.rating > 0 ? best.rating.toFixed(1) : null,
+        votes: best.votes > 0 ? Number(best.votes).toLocaleString("en-US") : null,
+        year: String(best.year || ""),
+      },
+    };
+  }
+
   async function omdbLookup(title, key, expectedYear) {
     const enc = encodeURIComponent;
     // exact title first
@@ -212,6 +250,19 @@
     const hit = freshCacheEntry(title);
     if (hit) return hit.data;
 
+    // 1) self-hosted imdb-ratings-api: freshest IMDb data, no key, no quota
+    if (API_BASE) {
+      const r = await apiLookup(title, expectedYear);
+      if (r && !r.error) {
+        const c1 = readCache();
+        c1[title] = { ts: Date.now(), data: r.data };
+        writeCache(c1);
+        return r.data;
+      }
+      console.warn("[Cinemark IMDb] self-hosted API unreachable — falling back to OMDb", r && r.error);
+    }
+
+    // 2) OMDb fallback (stale for new releases, but better than nothing)
     let key = getKey();
     if (!key) {
       key = window.prompt(

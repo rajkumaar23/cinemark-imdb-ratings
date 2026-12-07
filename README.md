@@ -9,11 +9,25 @@ Shows the **IMDb rating beside every movie** on Cinemark theatre pages
 
 - Discovers movie cards via their `/movies/<slug>` links (poster-only cards included, nav links skipped).
 - Reads each movie's **real release year from Cinemark's own `/papi/theaters/{id}/showtimes` API** so same-name remakes don't mismatch (e.g. *Paper Tiger* 2026 vs the 1975 Bronson film).
-- Looks up ratings via the [OMDb API](https://www.omdbapi.com/) (IMDb's official data source, CORS-enabled). Exact-title first, then a year-windowed search fallback.
-- Results cached in `localStorage` for 7 days (misses retry after 6 h) — the free 1,000 req/day quota lasts for weeks.
+- Looks up ratings from the self-hosted
+  [imdb-ratings-api](https://github.com/rajkumaar23/imdb-ratings-api)
+  (IMDb's **official daily datasets** — freshest ratings, no key, no quota).
+  Falls back to the [OMDb API](https://www.omdbapi.com/) if the self-hosted
+  API is unreachable or `API_BASE` is set to `""`. Exact-title first, then a
+  year-windowed search fallback.
+- Results cached in `localStorage` for 7 days (misses retry after 6 h).
 - Badge sits inline after the title text; never overlays the poster. Click → opens the IMDb page.
 
 ## Setup (one time)
+
+**Recommended — your own ratings backend (no key, no quota, ≤24 h rating lag):**
+
+Self-host [imdb-ratings-api](https://github.com/rajkumaar23/imdb-ratings-api)
+(IMDb's **official daily datasets** → JSON), then paste its URL into
+`API_BASE` at the top of the script. If the API is unreachable (or
+`API_BASE` is `""`), the script transparently falls back to OMDb below.
+
+**Fallback — OMDb:**
 
 1. Get a free OMDb key (~30 s, needs email confirmation): <https://www.omdbapi.com/apikey.aspx>
 2. Either paste it into `OMDB_KEY` at the top of the script, or leave `""` — it prompts once and remembers it in `localStorage`.
