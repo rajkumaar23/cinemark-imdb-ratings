@@ -1,7 +1,16 @@
 # Cinemark IMDb Ratings
 
+![Delivery](https://img.shields.io/badge/Install-bookmarklet%20%C2%B7%20overrides%20%C2%B7%20userscript-2ea44f)
+![Data source](https://img.shields.io/badge/Data-IMDb%20official%20datasets-E50914)
+[![Self-hosted backend](https://img.shields.io/badge/Backend-imdb--ratings--api-007ec6)](https://github.com/rajkumaar23/imdb-ratings-api)
+[![License MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 Shows the **IMDb rating beside every movie** on Cinemark theatre pages
 (`cinemark.com/theatres/...`) — no userscript manager required.
+
+<a href="assets/social-preview.png">
+  <img src="assets/social-preview.png" alt="Cinemark IMDb Ratings hero showing rated and unrated IMDb badge states on a Cinemark movie row" width="1000" />
+</a>
 
 ![badge style](https://img.shields.io/badge/IMDb-%E2%98%85%207.8-f5c518) &nbsp;Injects a small black/gold pill like this next to each title.
 
